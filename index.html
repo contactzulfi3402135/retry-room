@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RetryRoom — recover failed subscription payments</title>
+<meta name="description" content="A dunning sequence that retries failed cards on a schedule, sends the right message at each step, and shows exactly how much revenue came back.">
+<style>
+:root{
+  --bg:#0E1420;
+  --panel:#131C2C;
+  --panel-2:#182437;
+  --line:#22334D;
+  --teal:#19C2B8;
+  --teal-dim:#0E5A55;
+  --red:#FF6B6B;
+  --red-dim:#5C2A2E;
+  --ink:#E8EEF6;
+  --grey:#A8B3C2;
+  --font:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --ease:cubic-bezier(.23,1,.32,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{overflow-x:clip}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.5;min-height:100vh}
+button{font-family:inherit;cursor:pointer}
+button:active{transform:scale(.97)}
+button:focus-visible,a:focus-visible,input:focus-visible{
+  outline:2px solid var(--teal);outline-offset:2px;
+}
+.wrap{max-width:1320px;margin:0 auto;padding:0 28px 56px}
+
+header{
+  display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;
+  padding:34px 0 22px;border-bottom:1px solid var(--line);
+}
+.brand h1{font-size:33px;font-weight:800;letter-spacing:-.02em;line-height:1}
+.brand h1 span{color:var(--teal)}
+.brand p{color:var(--grey);font-size:15px;max-width:52ch;margin-top:8px}
+.demo-tag{
+  font-size:13px;color:var(--teal);border:1px solid var(--teal-dim);
+  border-radius:999px;padding:5px 14px;white-space:nowrap;
+}
+
+/* counters */
+.counters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr);gap:16px;margin:24px 0}
+.counter{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;min-width:0}
+.counter .amt{font-family:var(--mono);font-size:40px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+.counter .amt.risk{color:var(--red)}
+.counter .amt.saved{color:var(--teal)}
+.counter .lbl{color:var(--grey);font-size:13.5px;margin-top:4px}
+.counter .sub{color:var(--grey);font-size:13px;margin-top:8px}
+.counter .sub b{color:var(--ink);font-family:var(--mono);font-weight:600}
+
+/* chart */
+.chart{display:flex;align-items:flex-end;gap:10px;margin-top:18px}
+.bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.bar-track{width:100%;max-width:44px;height:72px;display:flex;align-items:flex-end;background:var(--panel-2);border-radius:5px;overflow:hidden}
+.bar-fill{width:100%;background:var(--teal);border-radius:5px 5px 0 0;transition:transform .6s var(--ease);transform-origin:bottom}
+.bar-col span{font-size:11.5px;color:var(--grey);font-family:var(--mono);white-space:nowrap}
+
+/* timeline */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:20px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.panel-head h2{font-size:17px;font-weight:700}
+.panel-head .hint{color:var(--grey);font-size:13px}
+.timeline{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;padding:22px 22px 6px;position:relative}
+.step{
+  background:none;border:none;color:inherit;text-align:center;padding:0 6px 14px;position:relative;
+  transition:opacity .25s var(--ease),transform .15s var(--ease);
+}
+.step::before{
+  content:"";position:absolute;top:13px;left:0;right:0;height:2px;background:var(--line);
+}
+.step:first-child::before{left:50%}
+.step:last-child::before{right:50%}
+.step .dot{
+  position:relative;z-index:1;width:28px;height:28px;margin:0 auto;border-radius:50%;
+  background:var(--panel-2);border:2px solid var(--line);display:grid;place-items:center;
+  font-family:var(--mono);font-size:12px;font-weight:700;color:var(--grey);
+  transition:background-color .25s var(--ease),border-color .25s var(--ease),color .25s var(--ease);
+}
+.step:hover .dot{border-color:var(--teal);color:var(--teal)}
+.step.active .dot{background:var(--teal);border-color:var(--teal);color:#03211E}
+.step.fail .dot{border-color:var(--red-dim);color:var(--red)}
+.step.fail.active .dot{background:var(--red);border-color:var(--red);color:#2A0B0B}
+.step .s-day{display:block;margin-top:10px;font-weight:700;font-size:14.5px}
+.step .s-what{display:block;color:var(--grey);font-size:12.5px;line-height:1.35;margin-top:2px}
+.step-detail{
+  margin:6px 22px 22px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;
+  padding:18px 20px;display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:24px;
+}
+.step-detail h3{font-size:16px;margin-bottom:6px}
+.step-detail .tmpl{
+  font-family:var(--mono);font-size:13.5px;line-height:1.6;color:var(--grey);
+  background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:13px 15px;white-space:pre-wrap;
+}
+.rate{text-align:right}
+.rate .r-num{font-family:var(--mono);font-size:42px;font-weight:700;color:var(--teal);line-height:1.05}
+.rate .r-lbl{color:var(--grey);font-size:13px;margin-top:4px}
+
+/* table */
+.table-scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:760px}
+th{
+  text-align:left;font-size:13px;font-weight:600;color:var(--grey);
+  padding:12px 18px;border-bottom:1px solid var(--line);white-space:nowrap;
+}
+td{padding:14px 18px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14.5px}
+tr:last-child td{border-bottom:none}
+.acct{font-weight:700}
+.acct-id{font-family:var(--mono);font-size:12px;color:var(--grey);display:block}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.reason{color:var(--grey);font-size:13.5px}
+.pill{
+  display:inline-block;font-size:12.5px;font-weight:700;border-radius:999px;padding:3px 11px;white-space:nowrap;
+}
+.pill.retrying{background:var(--red-dim);color:var(--red)}
+.pill.recovered{background:var(--teal-dim);color:var(--teal)}
+.pill.paused{background:var(--panel-2);color:var(--grey);border:1px solid var(--line)}
+.pill.final{background:var(--red-dim);color:var(--red)}
+.row-actions{display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.btn{
+  border:none;border-radius:9px;padding:9px 16px;font-size:14px;font-weight:700;white-space:nowrap;
+  transition:background-color .25s var(--ease),color .25s var(--ease),opacity .25s var(--ease),transform .15s var(--ease);
+}
+.btn-retry{background:var(--teal);color:#03211E}
+.btn-retry:hover{background:#2AD3C8}
+.btn-retry:disabled{background:var(--panel-2);color:var(--grey);cursor:not-allowed}
+.btn-ghost{background:none;border:1px solid var(--line);color:var(--grey)}
+.btn-ghost:hover{color:var(--ink);border-color:var(--grey)}
+.row-flash{animation:flash 1.1s var(--ease)}
+@keyframes flash{0%{background:var(--teal-dim)}100%{background:transparent}}
+.empty-row td{text-align:center;color:var(--grey);padding:34px 18px}
+
+footer{
+  margin-top:34px;padding-top:22px;border-top:1px solid var(--line);
+  display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;color:var(--grey);font-size:14.5px;
+}
+footer .price{color:var(--ink);font-weight:700;font-size:16px}
+footer .price span{color:var(--teal)}
+
+.toast{
+  position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);
+  background:var(--ink);color:var(--bg);font-weight:700;font-size:15px;
+  padding:13px 22px;border-radius:999px;opacity:0;pointer-events:none;z-index:20;
+  transition:transform .4s var(--ease),opacity .4s var(--ease);max-width:92vw;text-align:center;
+}
+.toast.on{transform:translate(-50%,0);opacity:1}
+
+@media (max-width:960px){
+  .counters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .counters .counter:last-child{grid-column:1 / -1}
+  .timeline{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:8px}
+  .step::before{display:none}
+  .step-detail{grid-template-columns:minmax(0,1fr)}
+  .rate{text-align:left}
+}
+@media (max-width:560px){
+  .wrap{padding:0 16px 44px}
+  .brand h1{font-size:27px}
+  .counters{grid-template-columns:minmax(0,1fr)}
+  .counter .amt{font-size:32px}
+  .timeline{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <h1>Retry<span>Room</span></h1>
+      <p>Failed cards are not lost customers. RetryRoom retries on a schedule, sends the right message at each step, and shows what came back.</p>
+    </div>
+    <span class="demo-tag">Concept demo — simulated data</span>
+  </header>
+
+  <section class="counters" aria-label="Revenue at risk and recovered">
+    <div class="counter">
+      <div class="amt risk" id="atRisk">$0</div>
+      <div class="lbl">MRR at risk right now</div>
+      <p class="sub"><b id="atRiskCount">0</b> accounts in the dunning sequence</p>
+    </div>
+    <div class="counter">
+      <div class="amt saved" id="recovered">$0</div>
+      <div class="lbl">MRR recovered this month</div>
+      <p class="sub"><b id="recoveredCount">0</b> accounts back on a working card</p>
+    </div>
+    <div class="counter">
+      <div class="lbl" style="margin-top:0">Recovered per week, last 6 weeks</div>
+      <div class="chart" id="chart" role="img" aria-label="Bar chart of recovered revenue per week"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Dunning sequence">
+    <div class="panel-head">
+      <h2>The recovery sequence</h2>
+      <span class="hint">Select a step to see its message and how often it works</span>
+    </div>
+    <div class="timeline" id="timeline" role="tablist" aria-label="Sequence steps"></div>
+    <div class="step-detail" id="stepDetail"></div>
+  </section>
+
+  <section class="panel" aria-label="Failed payments">
+    <div class="panel-head">
+      <h2>Failed payments in recovery</h2>
+      <span class="hint">Retry a card now, or pause dunning for an account</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Account</th><th>Amount</th><th>Why it failed</th><th>Step</th><th>Status</th><th style="text-align:right">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <p>Connects to your existing billing. Retries follow card-network timing rules, and every message carries a one-tap card update link.</p>
+    <p class="price">SaaS builds <span>from $750</span></p>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+var steps = [
+  {day:"Day 0", what:"Card fails", kind:"fail", rate:0,
+   title:"Day 0 — the charge fails",
+   tmpl:"No message yet. The invoice is marked past due, access stays on, and the retry clock starts. Most failures are a stale card or a bank hold, not a cancellation."},
+  {day:"Day 1", what:"Email with update link", rate:31,
+   title:"Day 1 — friendly email",
+   tmpl:"Subject: Your card did not go through\n\nHi {{first_name}}, we could not charge the card ending {{last4}} for {{amount}}. Update it here and nothing changes on your account: {{update_link}}"},
+  {day:"Day 3", what:"Automatic retry", rate:18,
+   title:"Day 3 — silent retry",
+   tmpl:"No message. The card is retried at the hour this bank usually releases holds. If it clears, the customer never hears about it."},
+  {day:"Day 5", what:"SMS reminder", rate:22,
+   title:"Day 5 — text message",
+   tmpl:"{{company}}: your {{amount}} payment still needs a working card. Tap to update in 20 seconds: {{update_link}} Reply STOP to end texts."},
+  {day:"Day 7", what:"Second retry + email", rate:12,
+   title:"Day 7 — retry, then a firmer email",
+   tmpl:"Subject: Second attempt failed for {{amount}}\n\nWe have tried the card ending {{last4}} twice. Add a new card by {{deadline}} to keep your workspace and data as they are: {{update_link}}"},
+  {day:"Day 10", what:"Final notice", rate:9,
+   title:"Day 10 — final notice before pause",
+   tmpl:"Subject: Your account pauses tomorrow\n\nLast step: update your card today and everything continues. If not, the account pauses tomorrow — your data is kept for 60 days either way: {{update_link}}"}
+];
+
+var accounts = [
+  {id:"acct_8F21", name:"Northbeam Analytics", amount:149, reason:"Card expired 11/26", step:1, status:"retrying", odds:0.75},
+  {id:"acct_3K77", name:"Fieldnotes CRM", amount:79, reason:"Insufficient funds", step:2, status:"retrying", odds:0.55},
+  {id:"acct_9D04", name:"Harbor Legal Suite", amount:399, reason:"Bank declined, do not retry code softened", step:3, status:"retrying", odds:0.45},
+  {id:"acct_5M18", name:"Pulseboard", amount:49, reason:"Card replaced by issuer", step:1, status:"retrying", odds:0.8},
+  {id:"acct_2P60", name:"Atlas Freight Tools", amount:249, reason:"Insufficient funds", step:4, status:"retrying", odds:0.4},
+  {id:"acct_7Q93", name:"Studio Ledger", amount:119, reason:"Card expired 10/26", step:5, status:"retrying", odds:0.3},
+  {id:"acct_4R35", name:"Beacon HR", amount:199, reason:"Bank flagged unusual activity", step:2, status:"paused", odds:0.6}
+];
+
+var weeks = [
+  {label:"W-5", value:1840}, {label:"W-4", value:2210}, {label:"W-3", value:1965},
+  {label:"W-2", value:2680}, {label:"W-1", value:3125}, {label:"Now", value:2940}
+];
+var recoveredBase = 13260;
+var recoveredCountBase = 96;
+var activeStep = 1;
+
+var timeline = document.getElementById("timeline");
+var stepDetail = document.getElementById("stepDetail");
+var rowsEl = document.getElementById("rows");
+var chartEl = document.getElementById("chart");
+var toastEl = document.getElementById("toast");
+var toastTimer = null;
+
+function money(n){ return "$" + n.toLocaleString("en-US"); }
+function toast(msg){
+  toastEl.textContent = msg;
+  toastEl.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ toastEl.classList.remove("on"); }, 3400);
+}
+
+function renderTimeline(){
+  timeline.innerHTML = "";
+  steps.forEach(function(s, i){
+    var b = document.createElement("button");
+    b.className = "step" + (s.kind === "fail" ? " fail" : "") + (i === activeStep ? " active" : "");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", i === activeStep ? "true" : "false");
+    b.innerHTML = '<span class="dot">' + i + '</span>' +
+      '<span class="s-day">' + s.day + '</span>' +
+      '<span class="s-what">' + s.what + '</span>';
+    b.addEventListener("click", function(){ activeStep = i; renderTimeline(); renderStepDetail(); });
+    timeline.appendChild(b);
+  });
+}
+
+function renderStepDetail(){
+  var s = steps[activeStep];
+  var inStep = accounts.filter(function(a){ return a.step === activeStep && a.status !== "recovered"; }).length;
+  stepDetail.innerHTML =
+    '<div><h3>' + s.title + '</h3><div class="tmpl">' + s.tmpl + '</div></div>' +
+    '<div class="rate"><div class="r-num">' + (s.rate === 0 ? "—" : s.rate + "%") + '</div>' +
+    '<div class="r-lbl">' + (s.rate === 0 ? "No recovery yet at this point" : "of accounts reaching this step recover here") + '</div>' +
+    '<div class="r-lbl" style="margin-top:10px">' + inStep + (inStep === 1 ? " account is" : " accounts are") + ' at this step now</div></div>';
+}
+
+function statusPill(a){
+  if (a.status === "recovered") return '<span class="pill recovered">Recovered</span>';
+  if (a.status === "paused") return '<span class="pill paused">Dunning paused</span>';
+  if (a.step >= 5) return '<span class="pill final">Final notice</span>';
+  return '<span class="pill retrying">In recovery</span>';
+}
+
+function renderRows(flashId){
+  rowsEl.innerHTML = "";
+  var visible = accounts.slice().sort(function(a,b){
+    var rank = {retrying:0, paused:1, recovered:2};
+    if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
+    return b.amount - a.amount;
+  });
+  if (visible.length === 0){
+    rowsEl.innerHTML = '<tr class="empty-row"><td colspan="6">No failed payments. Every card on file is working.</td></tr>';
+    return;
+  }
+  visible.forEach(function(a){
+    var tr = document.createElement("tr");
+    if (a.id === flashId) tr.className = "row-flash";
+    var done = a.status === "recovered";
+    tr.innerHTML =
+      '<td><span class="acct">' + a.name + '</span><span class="acct-id">' + a.id + '</span></td>' +
+      '<td class="mono">' + money(a.amount) + '/mo</td>' +
+      '<td class="reason">' + a.reason + '</td>' +
+      '<td class="mono">' + steps[a.step].day + '</td>' +
+      '<td>' + statusPill(a) + '</td>' +
+      '<td><div class="row-actions">' +
+        '<button class="btn btn-ghost" data-act="toggle" ' + (done ? "disabled" : "") + '>' +
+          (a.status === "paused" ? "Resume dunning" : "Pause") + '</button>' +
+        '<button class="btn btn-retry" data-act="retry" ' + (done || a.status === "paused" ? "disabled" : "") + '>' +
+          (done ? "Paid" : "Retry now") + '</button>' +
+      '</div></td>';
+    tr.querySelector('[data-act="retry"]').addEventListener("click", function(){ retry(a); });
+    tr.querySelector('[data-act="toggle"]').addEventListener("click", function(){
+      a.status = a.status === "paused" ? "retrying" : "paused";
+      renderRows(); renderCounters(); renderStepDetail();
+      toast(a.status === "paused"
+        ? "Dunning paused for " + a.name + ". No messages will go out."
+        : "Dunning resumed for " + a.name + " at " + steps[a.step].day + ".");
+    });
+    rowsEl.appendChild(tr);
+  });
+}
+
+function retry(a){
+  var btns = rowsEl.querySelectorAll("button");
+  btns.forEach(function(b){ b.disabled = true; });
+  toast("Retrying the card for " + a.name + " (" + money(a.amount) + ")…");
+  setTimeout(function(){
+    var success = Math.random() < a.odds;
+    if (success){
+      a.status = "recovered";
+      weeks[weeks.length - 1].value += a.amount;
+      renderChart();
+      renderRows(a.id);
+      toast("Recovered " + money(a.amount) + "/mo from " + a.name + ". Receipt sent, sequence stopped.");
+    } else {
+      a.odds = Math.min(0.92, a.odds + 0.18);
+      if (a.step < 5) a.step += 1;
+      renderRows();
+      toast("Still declined for " + a.name + ". Moved to " + steps[a.step].day + " — next message goes out on schedule.");
+    }
+    renderCounters();
+    renderStepDetail();
+  }, 900);
+}
+
+function renderCounters(){
+  var atRisk = accounts.filter(function(a){ return a.status !== "recovered"; });
+  var riskSum = atRisk.reduce(function(s,a){ return s + a.amount; }, 0);
+  var recoveredNow = accounts.filter(function(a){ return a.status === "recovered"; });
+  var recoveredSum = recoveredBase + recoveredNow.reduce(function(s,a){ return s + a.amount; }, 0);
+  document.getElementById("atRisk").textContent = money(riskSum);
+  document.getElementById("atRiskCount").textContent = atRisk.length;
+  document.getElementById("recovered").textContent = money(recoveredSum);
+  document.getElementById("recoveredCount").textContent = recoveredCountBase + recoveredNow.length;
+}
+
+function renderChart(){
+  var max = Math.max.apply(null, weeks.map(function(w){ return w.value; }));
+  chartEl.innerHTML = "";
+  weeks.forEach(function(w){
+    var col = document.createElement("div");
+    col.className = "bar-col";
+    var pct = Math.max(6, Math.round(w.value / max * 100));
+    col.innerHTML = '<div class="bar-track"><div class="bar-fill" style="height:' + pct + '%"></div></div>' +
+      '<span>' + w.label + '</span><span>' + money(w.value) + '</span>';
+    chartEl.appendChild(col);
+  });
+  chartEl.setAttribute("aria-label",
+    "Recovered revenue per week: " + weeks.map(function(w){ return w.label + " " + money(w.value); }).join(", "));
+}
+
+renderTimeline();
+renderStepDetail();
+renderRows();
+renderCounters();
+renderChart();
+</script>
+</body>
+</html>
